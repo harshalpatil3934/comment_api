@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Comment API Demo</title>
+<style>
+  :root { --navy:#0f2a4a; --blue:#1f5fa8; --light:#eaf1f9; --grey:#475569; --red:#b3261e; --green:#1b7f4b; --line:#cbd5e1; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, Segoe UI, Roboto, sans-serif; background:#f6f8fb; color:#1e293b; }
+  header { background:var(--navy); color:#fff; padding:16px 24px; }
+  header h1 { margin:0; font-size:20px; } header p { margin:4px 0 0; font-size:13px; color:#bbd3ee; }
+  main { max-width:1100px; margin:20px auto; padding:0 16px; display:grid; grid-template-columns: 1fr 340px; gap:20px; }
+  @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
+  .card { background:#fff; border:1px solid var(--line); border-radius:10px; padding:16px; margin-bottom:16px; }
+  .card h2 { margin:0 0 10px; font-size:15px; color:var(--navy); }
+  label { display:block; font-size:12px; color:var(--grey); margin-bottom:4px; }
+  input, textarea { width:100%; padding:8px 10px; border:1px solid var(--line); border-radius:6px; font:inherit; }
+  textarea { resize:vertical; min-height:70px; }
+  .row { display:flex; gap:8px; align-items:flex-end; }
+  .row > div { flex:1; }
+  button { background:var(--blue); color:#fff; border:0; border-radius:6px; padding:8px 14px; font:inherit; cursor:pointer; }
+  button:hover { filter:brightness(1.1); }
+  button.secondary { background:#fff; color:var(--blue); border:1px solid var(--blue); }
+  button.danger { background:var(--red); }
+  button.small { padding:4px 10px; font-size:12px; }
+  .who { font-size:13px; color:var(--grey); margin-top:8px; }
+  .who b { color:var(--green); }
+  .comment { border:1px solid var(--line); border-radius:8px; padding:12px; margin-top:10px; background:#fff; }
+  .comment.mine { border-left:4px solid var(--green); }
+  .meta { font-size:12px; color:var(--grey); display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  .badge { background:var(--light); color:var(--blue); border-radius:10px; padding:1px 8px; font-size:11px; }
+  .badge.you { background:#dcf3e6; color:var(--green); }
+  .content { margin:8px 0; white-space:pre-wrap; word-break:break-word; }
+  .actions { display:flex; gap:6px; }
+  .empty { color:var(--grey); font-size:14px; margin-top:10px; }
+  #toast { position:fixed; bottom:20px; left:50%; transform:translateX(-50%); padding:10px 16px; border-radius:8px; color:#fff; font-size:14px; display:none; max-width:90%; z-index:5; }
+  #toast.ok { background:var(--green); } #toast.err { background:var(--red); }
+  #log { background:var(--navy); color:#d6e4f5; font:12px/1.5 Consolas, monospace; padding:10px; border-radius:8px; min-height:160px; max-height:480px; overflow:auto; white-space:pre-wrap; word-break:break-all; }
+  .hint { font-size:12px; color:var(--grey); margin-top:6px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Comment API &mdash; Ownership Demo</h1>
+  <p>Only the author of a comment can edit or delete it. Log in as two different users to see the 403 rule in action.</p>
+</header>
+<main>
+  <section>
+    <div class="card">
+      <h2>1. Login (simulated)</h2>
+      <div class="row">
+        <div><label for="username">Username (3-30 chars: letters, digits, _)</label><input id="username" value="alice" maxlength="30"></div>
+        <button id="loginBtn">Get token</button>
+        <button id="logoutBtn" class="secondary">Logout</button>
+      </div>
+      <div class="who" id="who">Not logged in (you can still read comments).</div>
+    </div>
+
+    <div class="card">
+      <h2>2. Post</h2>
+      <div class="row">
+        <div><label for="postId">Post ID</label><input id="postId" value="post-1" maxlength="64"></div>
+        <button id="loadBtn" class="secondary">Load comments</button>
+      </div>
+      <div style="margin-top:12px">
+        <label for="newContent">New comment (1-1000 chars)</label>
+        <textarea id="newContent" placeholder="Write a comment..."></textarea>
+        <div class="row" style="margin-top:8px"><button id="addBtn">Add comment</button><span class="hint" id="count">0 / 1000</span></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Comments <span id="total" class="badge">0</span></h2>
+      <div id="list"></div>
+    </div>
+  </section>
+
+  <aside>
+    <div class="card">
+      <h2>Request / response log</h2>
+      <div id="log">Actions you take appear here.</div>
+      <div class="hint">Edit and Delete are shown on every comment on purpose, so you can try them as the wrong user and see the 403.</div>
+    </div>
+  </aside>
+</main>
+<div id="toast"></div>
+
+<script>
+(function () {
+  var token = null, me = null;
+  var $ = function (id) { return document.getElementById(id); };
+
+  function toast(msg, ok) {
+    var t = $('toast'); t.textContent = msg; t.className = ok ? 'ok' : 'err'; t.style.display = 'block';
+    clearTimeout(toast.h); toast.h = setTimeout(function () { t.style.display = 'none'; }, 3200);
+  }
+  function log(method, path, body, status, data) {
+    var line = method + ' ' + path + (body ? '\n  body: ' + JSON.stringify(body) : '') +
+      '\n  -> ' + status + (data ? ' ' + JSON.stringify(data) : '') + '\n\n';
+    var el = $('log'); if (el.dataset.init !== '1') { el.textContent = ''; el.dataset.init = '1'; }
+    el.textContent = line + el.textContent;
+  }
+  function api(method, path, body) {
+    var headers = {};
+    if (body) headers['Content-Type'] = 'application/json';
+    if (token) headers['Authorization'] = 'Bearer ' + token;
+    return fetch(path, { method: method, headers: headers, body: body ? JSON.stringify(body) : undefined })
+      .then(function (res) {
+        return (res.status === 204 ? Promise.resolve(null) : res.json().catch(function () { return null; }))
+          .then(function (data) {
+            var shown = data && data.token ? Object.assign({}, data, { token: data.token.slice(0, 16) + '...' }) : data;
+            log(method, path, body, res.status, shown);
+            if (!res.ok) { var e = new Error(data && data.error ? data.error.code + ': ' + data.error.message : 'HTTP ' + res.status); throw e; }
+            return data;
+          });
+      });
+  }
+  function fail(e) { toast(e.message, false); }
+
+  function setUser(u, t) {
+    me = u; token = t;
+    try { if (t) { sessionStorage.setItem('token', t); sessionStorage.setItem('me', u); } else { sessionStorage.clear(); } } catch (e) {}
+    $('who').innerHTML = u ? 'Logged in as <b></b>' : 'Not logged in (you can still read comments).';
+    if (u) $('who').querySelector('b').textContent = u;
+    load();
+  }
+
+  function render(items, total) {
+    var list = $('list'); list.innerHTML = '';
+    $('total').textContent = total;
+    if (!items.length) { var p = document.createElement('div'); p.className = 'empty'; p.textContent = 'No comments for this post yet.'; list.appendChild(p); return; }
+    items.forEach(function (c) {
+      var box = document.createElement('div'); box.className = 'comment' + (c.authorId === me ? ' mine' : '');
+      var meta = document.createElement('div'); meta.className = 'meta';
+      var a = document.createElement('b'); a.textContent = c.authorId;
+      var idb = document.createElement('span'); idb.className = 'badge'; idb.textContent = '#' + c.id;
+      meta.appendChild(a); meta.appendChild(idb);
+      if (c.authorId === me) { var y = document.createElement('span'); y.className = 'badge you'; y.textContent = 'you'; meta.appendChild(y); }
+      var when = document.createElement('span'); when.textContent = new Date(c.updatedAt).toLocaleString() + (c.edited ? ' (edited)' : ''); meta.appendChild(when);
+      var content = document.createElement('div'); content.className = 'content'; content.textContent = c.content;
+      var act = document.createElement('div'); act.className = 'actions';
+      var ed = document.createElement('button'); ed.className = 'secondary small'; ed.textContent = 'Edit';
+      var del = document.createElement('button'); del.className = 'danger small'; del.textContent = 'Delete';
+      ed.onclick = function () { editComment(c); };
+      del.onclick = function () { deleteComment(c); };
+      act.appendChild(ed); act.appendChild(del);
+      box.appendChild(meta); box.appendChild(content); box.appendChild(act);
+      list.appendChild(box);
+    });
+  }
+
+  function load() {
+    var pid = $('postId').value.trim();
+    return api('GET', '/comments?postId=' + encodeURIComponent(pid) + '&limit=100')
+      .then(function (d) { render(d.items, d.total); }).catch(function (e) { $('list').innerHTML = ''; $('total').textContent = 0; fail(e); });
+  }
+  function editComment(c) {
+    var next = prompt('Edit comment #' + c.id, c.content);
+    if (next === null) return;
+    api('PATCH', '/comments/' + c.id, { content: next }).then(function () { toast('Comment updated', true); load(); }).catch(fail);
+  }
+  function deleteComment(c) {
+    if (!confirm('Delete comment #' + c.id + '?')) return;
+    api('DELETE', '/comments/' + c.id).then(function () { toast('Comment deleted', true); load(); }).catch(fail);
+  }
+
+  $('loginBtn').onclick = function () {
+    var u = $('username').value.trim();
+    api('POST', '/auth/token', { username: u }).then(function (d) { setUser(u, d.token); toast('Logged in as ' + u, true); }).catch(fail);
+  };
+  $('logoutBtn').onclick = function () { setUser(null, null); toast('Logged out', true); };
+  $('loadBtn').onclick = load;
+  $('addBtn').onclick = function () {
+    api('POST', '/comments', { postId: $('postId').value.trim(), content: $('newContent').value })
+      .then(function () { $('newContent').value = ''; $('count').textContent = '0 / 1000'; toast('Comment added', true); load(); }).catch(fail);
+  };
+  $('newContent').oninput = function () { $('count').textContent = this.value.length + ' / 1000'; };
+
+  try { var t = sessionStorage.getItem('token'), u = sessionStorage.getItem('me'); if (t && u) { token = t; me = u; $('who').innerHTML = 'Logged in as <b></b>'; $('who').querySelector('b').textContent = u; } } catch (e) {}
+  load();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,21 @@
+# Render Blueprint: Dashboard > New > Blueprint, then pick this repo.
+services:
+  - type: web
+    name: comment-api
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: JWT_SECRET
+        generateValue: true        # Render creates a random secret for you
+      - key: DB_PATH
+        value: ./data/comments.db
+    # For data that survives restarts you need a paid plan plus a disk:
+    #   plan: starter
+    #   disk:
+    #     name: comment-data
+    #     mountPath: /var/data
+    #     sizeGB: 1
+    # and set DB_PATH to /var/data/comments.db
